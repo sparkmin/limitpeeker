@@ -528,7 +528,8 @@
                                               Style="{StaticResource Switch}"
                                               AutomationProperties.Name="{l:T general.startup.title}" Click="StartupClicked" />
                                 </Grid>
-                                <!-- Task Scheduler's sign-in tasks a person made, found, not made. -->
+                                <!-- Task Scheduler's sign-in tasks a person made, found, not made; with
+                                     none, a line that recommends one. -->
                                 <TextBlock x:Name="TaskNote" Style="{StaticResource Caption}" Margin="0,10,0,0" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>

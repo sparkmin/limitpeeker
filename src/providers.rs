@@ -299,6 +299,7 @@ fn run(
     let mut was_shown: Option<bool> = None;
     let mut looked = Instant::now();
     let mut held_back: Option<String> = None;
+    let mut left_running = None;
     loop {
         // A place found is kept while it is there, for LOOK_AGAIN, so a
         // slow PATH is not walked each second.
@@ -319,6 +320,7 @@ fn run(
             }
             place = found.clone();
         }
+        let waiting = listed_waiting(found.is_some(), &mut kept, &mut failures);
         let wait = match found {
             None => {
                 set(services, id, None);
@@ -326,7 +328,7 @@ fn run(
             }
             Some(exe) => {
                 // Until the first read, the cell shows it is waiting.
-                if kept.is_none() && failures == 0 {
+                if waiting {
                     set(services, id, Some(service(id, name, color, None)));
                 }
                 let shown = shows(choice, id);
@@ -403,7 +405,14 @@ fn run(
                     // After the read, so a first value does not wait for
                     // a download; the wait to the next read takes it in.
                     let began = Instant::now();
-                    update(provider, &exe, choice.updates(), file, &mut held_back);
+                    update(
+                        provider,
+                        &exe,
+                        choice.updates(),
+                        file,
+                        &mut held_back,
+                        &mut left_running,
+                    );
                     next.saturating_sub(began.elapsed())
                 }
             }
@@ -412,6 +421,19 @@ fn run(
             return;
         }
     }
+}
+
+/// Whether a provider's service is listed as waiting now: while its CLI is
+/// found and nothing is read yet, as the cell shows until the first read. A
+/// CLI not found forgets what was read, so that found again it is listed as
+/// when first found; else it stayed out of the list and was never read
+/// again.
+fn listed_waiting(found: bool, kept: &mut Option<Vec<Limit>>, failures: &mut usize) -> bool {
+    if !found {
+        *kept = None;
+        *failures = 0;
+    }
+    found && kept.is_none() && *failures == 0
 }
 
 /// How long the first reads wait when the product starts `since_sign_in`
@@ -471,11 +493,19 @@ fn next_read(limits: &[Limit], every: Duration, now: i64) -> Duration {
 }
 
 /// Runs the CLI's own update at `exe` when it is due, unless the updates
-/// are turned off, the person uses that CLI now or something else updates
-/// that copy, such as an editor. Why one is not run is told once, kept in
-/// `held_back`.
-fn update(provider: &Provider, exe: &Path, on: bool, file: &Log, held_back: &mut Option<String>) {
-    use crate::cli_update;
+/// are turned off, the one before it still runs, the person uses that CLI
+/// now or something else updates that copy, such as an editor. Why one is
+/// not run is told once, kept in `held_back`; one left running is held in
+/// `left`.
+fn update(
+    provider: &Provider,
+    exe: &Path,
+    on: bool,
+    file: &Log,
+    held_back: &mut Option<String>,
+    left: &mut Option<crate::cli_update::LeftRunning>,
+) {
+    use crate::cli_update::{self, Earlier};
     let tag = provider.tag;
     let Some(prepared) = provider.update else {
         return;
@@ -483,12 +513,30 @@ fn update(provider: &Provider, exe: &Path, on: bool, file: &Log, held_back: &mut
     if on && !cli_update::due(tag) {
         return;
     }
+    let earlier = if on {
+        cli_update::earlier(left)
+    } else {
+        Earlier::Gone
+    };
+    if earlier == Earlier::Ended {
+        log(
+            file,
+            format!("{tag}: the earlier update was still running; ended it"),
+        );
+    }
     let note = if !on {
         Some(format!(
             "{tag}: not updated here; tool updates are turned off in the settings"
         ))
     } else if let Some(why) = (provider.kept_by)(exe) {
         Some(format!("{tag}: not updated here; {} {why}", exe.display()))
+    } else if earlier == Earlier::Running {
+        // Its own update, not the person's use of the CLI, and left to end
+        // until the next beat, EVERY on.
+        cli_update::mark(tag);
+        Some(format!(
+            "{tag}: update put off while the earlier update still runs"
+        ))
     } else if cli_update::in_use(exe) {
         Some(format!(
             "{tag}: update put off while {} runs outside this program",
@@ -497,8 +545,8 @@ fn update(provider: &Provider, exe: &Path, on: bool, file: &Log, held_back: &mut
     } else {
         // A panic in it is taken as a failed update, so that the thread
         // goes on reading.
-        let said = std::panic::catch_unwind(|| cli_update::run(tag, exe, prepared))
-            .unwrap_or_else(|_| "update panicked".into());
+        let once = std::panic::AssertUnwindSafe(|| cli_update::run(tag, exe, prepared, left));
+        let said = std::panic::catch_unwind(once).unwrap_or_else(|_| "update panicked".into());
         log(file, format!("{tag}: {said}"));
         None
     };
@@ -726,6 +774,24 @@ mod tests {
         set(&list, "gpt", Some(named("gpt")));
         let order: Vec<_> = ids(&list).into_iter().map(|(id, _)| id).collect();
         assert_eq!(order, ["gpt", "claude", "gemini", "grok", "copilot"]);
+    }
+
+    #[test]
+    fn a_cli_gone_and_back_is_listed_as_waiting_again() {
+        // Read once, gone for a beat, then back: listed as when first
+        // found, so it is offered and read again.
+        let (mut kept, mut failures) = (None, 0);
+        assert!(listed_waiting(true, &mut kept, &mut failures));
+        kept = Some(vec![]);
+        assert!(!listed_waiting(true, &mut kept, &mut failures));
+        assert!(!listed_waiting(false, &mut kept, &mut failures));
+        assert!(listed_waiting(true, &mut kept, &mut failures));
+        // So with failed reads only.
+        failures = 3;
+        assert!(!listed_waiting(true, &mut kept, &mut failures));
+        assert!(!listed_waiting(false, &mut kept, &mut failures));
+        assert!(kept.is_none() && failures == 0);
+        assert!(listed_waiting(true, &mut kept, &mut failures));
     }
 
     #[test]

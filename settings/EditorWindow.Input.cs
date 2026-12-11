@@ -305,6 +305,14 @@ public partial class EditorWindow
             }
             return;
         }
+        // While a drag goes on no key does anything: it holds the blocks by
+        // their numbers from the press, which a Delete or an undo would take
+        // from under it.
+        if (gesture != Gesture.None)
+        {
+            e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case Key.S when control:

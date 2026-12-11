@@ -10,7 +10,7 @@ use crate::job::{self, Job};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -106,8 +106,9 @@ fn due_at(file: &Path, now: SystemTime) -> bool {
         .is_none_or(|age| age + EARLY >= EVERY)
 }
 
-/// Keeps now as the time of `tag`'s last update run.
-fn mark(tag: &str) {
+/// Keeps now as the time of `tag`'s last update run, or of one put off
+/// while the one before it still runs, so that the next beat is EVERY on.
+pub fn mark(tag: &str) {
     if let Some(file) = mark_file(tag) {
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -123,10 +124,11 @@ fn mark(tag: &str) {
 /// Whether a program runs from `exe` now: the person uses that CLI, which
 /// may be updating itself meanwhile. This program's own runs of it are
 /// over by the time an update runs, as one thread reads each service in
-/// turn. A program started through a link, as through the folder Codex's
-/// installer puts on the PATH, is named by the link, so both are taken as
-/// the files they lead to; only programs of the same file name are looked
-/// into.
+/// turn, and an update of its own left running is told by `earlier` first,
+/// so it is not counted here. A program started through a link, as through
+/// the folder Codex's installer puts on the PATH, is named by the link, so
+/// both are taken as the files they lead to; only programs of the same file
+/// name are looked into.
 pub fn in_use(exe: &Path) -> bool {
     let wanted = plain(exe);
     let name = exe.file_name().map(|name| name.to_ascii_lowercase());
@@ -140,8 +142,7 @@ pub fn in_use(exe: &Path) -> bool {
 /// without the `\\?\` that canonicalizing puts first.
 fn plain(path: &Path) -> String {
     let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let text = full.to_string_lossy();
-    text.strip_prefix(r"\\?\").unwrap_or(&text).to_lowercase()
+    crate::places::plain(full).to_string_lossy().to_lowercase()
 }
 
 /// The full paths of the programs running now that this one may ask.
@@ -186,13 +187,59 @@ fn image(pid: u32) -> Option<String> {
     }
 }
 
+/// An update still running after WITHIN, left to end on its own and held by
+/// the thread that started it, this run only, so that on the beats after it
+/// is not taken for the person's own use of the CLI.
+pub struct LeftRunning {
+    child: Child,
+    /// The beats since the one it started at that found it still running.
+    beats: u32,
+}
+
+/// The beats after its own an update is left to end for, before it is
+/// ended: at least one, as an update cut short could leave the CLI half
+/// replaced.
+const LEFT_FOR: u32 = 1;
+
+/// What an update left running is at this beat.
+#[derive(Debug, PartialEq)]
+pub enum Earlier {
+    /// None is held, or it has ended: the update goes on as before.
+    Gone,
+    /// It still runs, and is left to end; this beat's update is put off.
+    Running,
+    /// It still ran past LEFT_FOR beats and has been ended.
+    Ended,
+}
+
+/// Looks at the update `left` running, at a beat: held while it runs for
+/// LEFT_FOR beats, then ended, and let go of once it is over.
+pub fn earlier(left: &mut Option<LeftRunning>) -> Earlier {
+    let Some(held) = left.as_mut() else {
+        return Earlier::Gone;
+    };
+    if !matches!(held.child.try_wait(), Ok(None)) {
+        *left = None;
+        return Earlier::Gone;
+    }
+    held.beats += 1;
+    if held.beats <= LEFT_FOR {
+        return Earlier::Running;
+    }
+    let _ = held.child.kill();
+    let _ = held.child.wait();
+    *left = None;
+    Earlier::Ended
+}
+
 /// Runs the CLI's update once, keeps now as its last run, and says what
 /// came of it for the log: its version before and after, or why it failed,
-/// with what a failed one said kept aside.
-pub fn run(tag: &str, exe: &Path, prepared: Prepared) -> String {
+/// with what a failed one said kept aside. One still running after WITHIN
+/// is put in `left`.
+pub fn run(tag: &str, exe: &Path, prepared: Prepared, left: &mut Option<LeftRunning>) -> String {
     let began = Instant::now();
     let before = version(exe, prepared);
-    let updated = update(tag, exe, prepared);
+    let updated = update(tag, exe, prepared, left);
     let after = version(exe, prepared);
     mark(tag);
     let kept = updated.is_err() && said_file(tag).is_some_and(|said| keep_aside(&said, tag));
@@ -241,8 +288,13 @@ fn told(
 
 /// Runs the CLI's update until it ends or WITHIN passes, and gives the last
 /// line it wrote; an error when it could not start, ran on or did not end
-/// well. One that runs on is left to end on its own.
-fn update(tag: &str, exe: &Path, prepared: Prepared) -> Result<String, String> {
+/// well. One that runs on is left to end on its own, held in `left`.
+fn update(
+    tag: &str,
+    exe: &Path,
+    prepared: Prepared,
+    left: &mut Option<LeftRunning>,
+) -> Result<String, String> {
     let file = said_file(tag).ok_or("no LOCALAPPDATA")?;
     let written = std::fs::File::create(&file)
         .map_err(|e| format!("could not make {}: {e}", file.display()))?;
@@ -259,6 +311,9 @@ fn update(tag: &str, exe: &Path, prepared: Prepared) -> Result<String, String> {
         .spawn()
         .map_err(|e| format!("could not start: {e}"))?;
     let status = wait(&mut child, WITHIN);
+    if status.is_none() {
+        *left = Some(LeftRunning { child, beats: 0 });
+    }
     let last = last_line(&tail(&file));
     ended(status, last, WITHIN, "; left to end on its own")
 }
@@ -536,6 +591,39 @@ pub(crate) mod tests {
         );
         assert!(!keep_aside(&dir.join("missing.log"), "grok"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_update_left_running_is_held_a_beat_then_ended() {
+        // Its own update, still running, is left to end for a beat after its
+        // own, then ended; one that ended is let go of.
+        let long = Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .creation_flags(job::CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let mut left = Some(LeftRunning {
+            child: long,
+            beats: 0,
+        });
+        assert_eq!(earlier(&mut left), Earlier::Running);
+        assert!(left.is_some());
+        assert_eq!(earlier(&mut left), Earlier::Ended);
+        assert!(left.is_none());
+        assert_eq!(earlier(&mut left), Earlier::Gone);
+        let mut over = Command::new("cmd")
+            .args(["/c", "exit", "0"])
+            .creation_flags(job::CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        over.wait().unwrap();
+        let mut left = Some(LeftRunning {
+            child: over,
+            beats: 0,
+        });
+        assert_eq!(earlier(&mut left), Earlier::Gone);
+        assert!(left.is_none());
     }
 
     #[test]

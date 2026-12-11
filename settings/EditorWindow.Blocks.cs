@@ -643,8 +643,10 @@ public partial class EditorWindow
 
     static int Int(string text) => int.TryParse(text, CultureInfo.InvariantCulture, out var n) ? n : 0;
     static uint UInt(string text) => uint.TryParse(text, CultureInfo.InvariantCulture, out var n) ? n : 0;
+    // Only a finite number: NaN, Infinity or 1e999 reads as empty, as any
+    // other word does, for JSON cannot write them.
     static double? Parse(string text) =>
-        double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n : null;
+        double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) ? n : null;
     static string Number(double? value) => value is { } v ? v.ToString("0.##", CultureInfo.InvariantCulture) : "";
 
     static SolidColorBrush Brush(uint argb) =>

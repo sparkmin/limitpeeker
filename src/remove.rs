@@ -118,9 +118,13 @@ pub fn run() {
 /// The data folder, only where it is this program's: LimitPeeker, under an
 /// absolute LOCALAPPDATA.
 fn data_dir() -> Option<PathBuf> {
-    crate::settings::data_dir().filter(|dir| {
-        dir.is_absolute() && dir.file_name().is_some_and(|name| name == "LimitPeeker")
-    })
+    ours(crate::settings::data_dir())
+}
+
+/// `dir` only when it is this program's data folder: the one check before
+/// the folder is removed with all in it.
+fn ours(dir: Option<PathBuf>) -> Option<PathBuf> {
+    dir.filter(|dir| dir.is_absolute() && dir.file_name().is_some_and(|name| name == "LimitPeeker"))
 }
 
 /// Asks with Yes and No, No first.
@@ -176,4 +180,23 @@ fn remove_dir(dir: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_this_programs_own_folder_is_removed() {
+        let ours = |dir: &str| ours(Some(PathBuf::from(dir)));
+        assert!(ours(r"C:\Users\me\AppData\Local\LimitPeeker").is_some());
+        // Not a folder of another name, a drive, or one LOCALAPPDATA did
+        // not name in full: all in it would be removed.
+        assert!(ours(r"C:\Users\me\AppData\Local").is_none());
+        assert!(ours(r"C:\").is_none());
+        assert!(ours("LimitPeeker").is_none());
+        assert!(ours(r"\LimitPeeker").is_none());
+        assert!(ours("").is_none());
+        assert!(super::ours(None).is_none());
+    }
 }

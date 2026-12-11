@@ -81,7 +81,10 @@ pub fn load(dir: Option<&Path>) -> (Vec<CustomBox>, Vec<String>) {
 
 /// A box from its file's text, or what is wrong with it.
 pub fn parse(text: &str) -> Result<CustomBox, String> {
-    let json = json::parse(text.trim_start_matches('\u{feff}')).ok_or("not JSON")?;
+    // A BOM from Notepad is taken off once, here, so the text the editor is
+    // given has none either: the editor cannot open one with it.
+    let text = text.trim_start_matches('\u{feff}');
+    let json = json::parse(text).ok_or("not JSON")?;
     let name = json
         .get("name")
         .and_then(Json::text)

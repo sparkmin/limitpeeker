@@ -309,6 +309,8 @@ fn box_files_are_read_and_what_is_wrong_is_told() {
     let names: Vec<&str> = boxes.iter().map(|b| b.name.as_str()).collect();
     assert_eq!(names[..2], ["Columns sample", "Free sample"]);
     assert_eq!(names[samples().len()..], ["Mine"]);
+    // Its BOM is not in the text the editor opens.
+    assert_eq!(boxes[samples().len()].source, mine);
     assert_eq!(
         problems,
         [

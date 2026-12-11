@@ -250,7 +250,8 @@ pub fn run() -> windows::core::Result<()> {
             .iter()
             .find_map(|a| a.strip_prefix("--background="))
             .and_then(style::Background::find);
-        let choice = Arc::new(settings::starting(settings::load(), look, fill, background));
+        let (saved, settings_note) = settings::load();
+        let choice = Arc::new(settings::starting(saved, look, fill, background));
         // The custom boxes: the samples, and the files beside the settings.
         let boxes_dir = settings::data_dir().map(|dir| dir.join("boxes"));
         let (boxes, mut box_problems) = crate::boxes::load(boxes_dir.as_deref());
@@ -287,6 +288,9 @@ pub fn run() -> windows::core::Result<()> {
             choice.clone(),
             hwnd,
         );
+        if let Some(note) = settings_note {
+            controller.note(note);
+        }
         for problem in &box_problems {
             controller.note(format!("box file left out: {problem}"));
         }

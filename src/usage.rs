@@ -521,11 +521,7 @@ fn gauge(
     Gauge {
         label,
         mark: level.mark(),
-        text: match (limit.reading, value) {
-            (_, Some((share, _))) => number(share, look.numbers),
-            (Reading::Failed(None), None) => "?".into(),
-            _ => "--".into(),
-        },
+        text: value_text(limit.reading, value, look.numbers),
         // The mark's room is kept apart, so one never moves the value, and a
         // u8 has at most three digits, all as wide.
         sizing: number(100, look.numbers),
@@ -594,6 +590,17 @@ fn plain(reading: Reading, fill: Fill, meaning: Meaning) -> String {
     match (reading, shown(reading, fill, meaning)) {
         (Reading::Failed(_), Some((share, level))) => words(&[level.mark(), &format!("{share}%*")]),
         (_, Some((share, level))) => words(&[level.mark(), &format!("{share}%")]),
+        (Reading::Failed(None), None) => "?".into(),
+        _ => "--".into(),
+    }
+}
+
+/// A limit's value as the boxes and the popup write it: the share, `?` for
+/// a read that failed with nothing kept, `--` for nothing read yet. One
+/// place, so the box and the popup cannot come to differ.
+pub(crate) fn value_text(reading: Reading, value: Option<(u8, Warn)>, numbers: Numbers) -> String {
+    match (reading, value) {
+        (_, Some((share, _))) => number(share, numbers),
         (Reading::Failed(None), None) => "?".into(),
         _ => "--".into(),
     }

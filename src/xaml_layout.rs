@@ -50,7 +50,7 @@ mod tests {
         // it, the drops, and the Widgets button.
         assert!(native.contains("constexpr DWORD SharedBytes=70102*4;"));
         assert!(controller.contains("const WORDS: usize = 70102;"));
-        assert!(native.contains("constexpr size_t BoxFirst=48, BoxWords=17505;"));
+        assert!(native.contains("constexpr size_t BoxWords=17505;"));
         assert!(native.contains("constexpr size_t GaugeEnds=17541;"));
         assert!(controller.contains("const BOX_WORDS: usize = 17505;"));
         assert!(controller.contains("const GAUGE_ENDS: usize = 17541;"));
@@ -129,6 +129,10 @@ mod tests {
         assert!(native.contains(&format!(
             "constexpr LONG TextCapacity={CAPACITY}, MaxCells={MAX_CELLS}, MaxGauges={MAX_GAUGES}, MaxCellGauges={MAX_CELL_GAUGES};"
         )));
+        // Both strings' lengths are checked before either is copied.
+        assert!(native.contains(
+            "const bool sized=text_length>=1 && text_length<=TextCapacity && sizing_length>=1 && sizing_length<=TextCapacity;"
+        ));
         assert!(native.contains(&format!(
             "constexpr wchar_t CellBreak={:#x}, GaugeBreak={:#x}, LabelBreak={:#x};",
             u32::from(CELL_BREAK),
@@ -209,6 +213,8 @@ mod tests {
             assert!(controller.contains(&format!("const {name}: usize = {word};")));
         }
         assert!(native.contains(&format!("constexpr LONG IconMaxPx={MAX_PX};")));
+        // A size out of range is refused before any pixel is copied.
+        assert!(native.contains("if(size<0 || size>IconMaxPx) { sized=false; break; }"));
         assert_eq!(MAX_PX * MAX_PX, 4096);
         assert!(313 + MAX_CELLS <= 321);
         assert_eq!(321 + MAX_CELLS * 4096, 16705);
@@ -228,6 +234,16 @@ mod tests {
         assert!(native.contains(&format!(
             "constexpr LONG MaxItems={MAX_ITEMS}, ScenePoolCapacity={POOL_CAPACITY}, SceneWidthMin={WIDTH_MIN}, SceneWidthMax={WIDTH_MAX};"
         )));
+        // The width, the count and the pool's length are checked before
+        // anything is copied, and each text's place in the pool before it is
+        // cut out.
+        assert!(native.contains(
+            "if(width<SceneWidthMin || width>SceneWidthMax || count<1 || count>MaxItems"
+        ));
+        assert!(
+            native.contains("|| pool_length<0 || pool_length>ScenePoolCapacity) return false;")
+        );
+        assert!(native.contains("if(from+length>pool_length) return false;"));
         assert!(native.contains(&format!(
             "constexpr LONG ThicknessMin={THICKNESS_MIN}, ThicknessMax={THICKNESS_MAX};"
         )));
@@ -288,14 +304,13 @@ mod tests {
         let native = include_str!("../native/taskbar_tap.cpp");
         let controller = CONTROLLER;
         assert!(native.contains(
-            "constexpr size_t ControllerWord=2, ObservedWord=4, StatusWord=15, ErrorWord=16, LayoutRevisionWord=17, VisibilityWord=18;"
+            "constexpr size_t ControllerWord=2, StatusWord=15, ErrorWord=16, LayoutRevisionWord=17, VisibilityWord=18;"
         ));
         assert!(native.contains(
             "constexpr size_t HeartbeatWord=23, TicksWord=24, TickMicrosWord=25, WalkMicrosWord=26, VisitedWord=27;"
         ));
         for (name, word) in [
             ("CONTROLLER_PID", 2),
-            ("OBSERVED", 4),
             ("HOOK_STATUS", 15),
             ("HOOK_ERROR_CODE", 16),
             ("LAYOUT_REVISION", 17),
@@ -345,11 +360,10 @@ mod tests {
             "constexpr size_t LeftState=11, LeftWidth=12, LeftTicks=13, LeftItemsStart=14;"
         ));
         assert!(native.contains(
-            "constexpr size_t BoxPlaces=70068, BoxRanks=70072, BoxShown=70076, BoxHide=70080, BoxWidth=70084;"
+            "constexpr size_t BoxPlaces=70068, BoxShown=70076, BoxHide=70080, BoxWidth=70084;"
         ));
         for (name, word) in [
             ("BOX_PLACES", 70068),
-            ("BOX_RANKS", 70072),
             ("BOX_SHOWN", 70076),
             ("BOX_HIDE", 70080),
             ("BOX_WIDTH", 70084),
@@ -514,7 +528,7 @@ mod tests {
         // and beside the tray are both places.
         assert!(native.contains("constexpr double SnapSameDip=2;"));
         assert!(native.contains("std::abs(k.x-snap.x)<SnapSameDip;"));
-        for word in ["BoxPlaces", "BoxRanks", "DragAllowed"] {
+        for word in ["BoxPlaces", "DragAllowed"] {
             assert!(!native.contains(&format!("words+{word},")), "{word}");
             assert!(!native.contains(&format!("add({word},")), "{word}");
         }
@@ -555,6 +569,25 @@ mod tests {
         assert!(!controller.contains("GetTickCount64()"));
         let log = include_str!("log.rs");
         assert_eq!(log.matches("GetTickCount64()").count(), 1);
-        assert!(log.contains("unsafe { GetTickCount64() }, text.as_ref()"));
+        assert!(log.contains("format!(\"{} {text}\\n\", unsafe { GetTickCount64() })"));
+    }
+
+    #[test]
+    fn the_hook_writes_4_only_as_its_thread_leaves() {
+        // The controller may hand a session at 4 to a new hook, so a 4 the
+        // old hook writes later would overwrite the new one's status. Only
+        // the hook's thread writes it, as it leaves: once unsubscribed, or
+        // when it never subscribed.
+        let native = include_str!("../native/taskbar_tap.cpp");
+        let thread = &native[native
+            .find("std::thread([git,cookie,state]() noexcept {")
+            .unwrap()..];
+        let unsubscribed = &thread[thread
+            .find("const auto hr=service->UnadviseVisualTreeChange(watcher.get());")
+            .unwrap()..];
+        assert_eq!(native.matches("status(4)").count(), 2);
+        assert!(thread.contains("state->stopped=true; state->status(4); return;"));
+        assert_eq!(unsubscribed.matches("status(4)").count(), 1);
+        assert!(unsubscribed.contains("if(FAILED(hr)) state->status(5,hr);"));
     }
 }

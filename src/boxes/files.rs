@@ -118,7 +118,8 @@ pub fn save(dir: &Path, boxes: &[Arc<CustomBox>], was: &str, text: &str) -> Resu
         .and_then(|b| b.file.clone());
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let path = file_for(dir, &custom.name, old.as_deref());
-    std::fs::write(&path, text).map_err(|error| error.to_string())?;
+    // Not in place: a write cut short would leave the box an empty file.
+    crate::settings::replace(&path, text.as_bytes()).map_err(|error| error.to_string())?;
     if let Some(old) = old
         && old != path
     {

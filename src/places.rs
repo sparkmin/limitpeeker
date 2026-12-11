@@ -89,9 +89,22 @@ pub fn npm_platform(package: &Path, platform: &str, inside: &str) -> Option<Path
         .find(|file| file.is_file())
 }
 
+/// Where a CLI is: `name` in a folder on the PATH, or else at `installed`,
+/// where its official installer puts it.
+pub fn on_path_or(name: &str, installed: Option<PathBuf>) -> Option<PathBuf> {
+    std::env::var_os("PATH")
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join(name))
+                .find(|exe| exe.is_file())
+        })
+        .or_else(|| installed.filter(|exe| exe.is_absolute() && exe.is_file()))
+}
+
 /// A path without the `\\?\` that canonicalize puts before a drive, so it
 /// reads and starts like any other.
-fn plain(path: PathBuf) -> PathBuf {
+pub fn plain(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
     match text.strip_prefix(r"\\?\") {
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),

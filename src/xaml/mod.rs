@@ -16,7 +16,7 @@ use worker::*;
 pub(crate) use attach::release_resting;
 
 use crate::choice::Choice;
-use crate::log::{Log, local_time, log, rotate};
+use crate::log::{Log, local_time, log, opened};
 use crate::providers::Providers;
 use crate::usage::{self, Service};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -98,6 +98,9 @@ pub struct Controller {
     restarting: Arc<AtomicBool>,
     /// What the last restart of Explorer came to, and when.
     restarted: Arc<Mutex<Option<(Instant, &'static str)>>>,
+    /// Set as Explorer is restarted from the popup, for the worker, which
+    /// then counts the Explorers that end soon after the attach anew.
+    asked: Arc<AtomicBool>,
 }
 impl Controller {
     /// `menu_window` is the tray window, which opens the popup when the
@@ -117,6 +120,7 @@ impl Controller {
         let stop = Arc::new(AtomicBool::new(false));
         let presentation = Arc::new(AtomicU32::new(0));
         let snap_wait = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(AtomicBool::new(false));
         let label = Arc::new(Mutex::new(String::new()));
         let directory = std::env::current_exe()
             .ok()
@@ -133,10 +137,7 @@ impl Controller {
                 .map(|folder| folder.join("limitpeeker.log"));
             // The runs before are kept beside it: three runs in a row used to
             // lose the first.
-            path.and_then(|p| {
-                rotate(&p);
-                std::fs::File::create(p).ok()
-            })
+            path.and_then(|p| opened(&p))
         };
         let file = Arc::new(Mutex::new(file));
         let args: Vec<String> = std::env::args().skip(1).collect();
@@ -164,11 +165,12 @@ impl Controller {
         }
         let thread = if enabled && !admin {
             dll.map(|dll| {
-                let (s, p, l, w, r, f, figures, choice) = (
+                let (s, p, l, w, a, r, f, figures, choice) = (
                     stop.clone(),
                     presentation.clone(),
                     label.clone(),
                     snap_wait.clone(),
+                    asked.clone(),
                     reason.clone(),
                     file.clone(),
                     figures.clone(),
@@ -183,6 +185,7 @@ impl Controller {
                         choice,
                         menu_window,
                         w,
+                        a,
                         r,
                         f,
                         dll.to_string_lossy().into_owned(),
@@ -206,6 +209,7 @@ impl Controller {
             file,
             restarting: Arc::new(AtomicBool::new(false)),
             restarted: Arc::new(Mutex::new(None)),
+            asked,
         };
         controller.refresh(&choice);
         controller
@@ -265,12 +269,14 @@ impl Controller {
     }
     /// Restarts the taskbar's Explorer on a thread of its own, unless a
     /// restart is under way. The worker attaches to the new Explorer as to
-    /// any.
+    /// any, even after it stopped attaching to Explorers that ended soon
+    /// after the attach.
     pub fn restart_explorer(&self) {
         if self.restarting.swap(true, Ordering::SeqCst) {
             return;
         }
         log(&self.file, "restart explorer: asked from the popup");
+        self.asked.store(true, Ordering::SeqCst);
         let (file, restarting, restarted) = (
             self.file.clone(),
             self.restarting.clone(),

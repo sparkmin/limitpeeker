@@ -291,11 +291,7 @@ pub(super) fn meter(
         Some(warning) => (warning, warning),
         None => (color, text),
     };
-    let words = match (reading, value) {
-        (_, Some((share, _))) => usage::number(share, Numbers::Percent),
-        (Reading::Failed(None), None) => "?".into(),
-        _ => "--".into(),
-    };
+    let words = usage::value_text(reading, value, Numbers::Percent);
     (
         value.map(|(share, _)| u16::from(share.min(100)) * 10),
         dim(color),

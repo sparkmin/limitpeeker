@@ -40,7 +40,7 @@ internal sealed record StartRow(string Name, string Group)
 /// </summary>
 internal sealed record Shelf(string Key, string Title, int Order)
 {
-    static readonly string[] Keys = ["mine", "basic", "ai", "pc"];
+    internal static readonly string[] Keys = ["mine", "basic", "ai", "pc"];
 
     public static Shelf Of(string key)
     {
@@ -244,6 +244,13 @@ public partial class EditorWindow : Window
     /// is not saved could not be saved any more.
     /// </summary>
     internal bool Leaving;
+    /// <summary>
+    /// Set while a box the editor asked for itself is on its way, which
+    /// opens without asking again: it has asked, or there was no draft to
+    /// lose. Any other box, such as the popup's Customize…, asks first when
+    /// there are changes not saved.
+    /// </summary>
+    internal bool Requested;
 
     internal EditorWindow(Action<string> send)
     {
@@ -356,6 +363,7 @@ public partial class EditorWindow : Window
                 : presets.FirstOrDefault()?.Name;
             if (name is not null)
             {
+                Requested = true;
                 send($"edit\t{name}");
             }
         }
@@ -375,6 +383,7 @@ public partial class EditorWindow : Window
     /// </summary>
     internal void Open(string text)
     {
+        Requested = false;
         var (flag, json) = text.IndexOf('\n') is var at and >= 0 ? (text[..at], text[(at + 1)..]) : (text, "");
         BoxModel box;
         try
@@ -572,9 +581,8 @@ public partial class EditorWindow : Window
     }
 
     void SendFolded() =>
-        send(string.Join("\t", new[] { "folded" }.Concat(Shelves.Where(folded.Contains))));
+        send(string.Join("\t", new[] { "folded" }.Concat(Shelf.Keys.Where(folded.Contains))));
 
-    static readonly string[] Shelves = ["mine", "basic", "ai", "pc"];
 
     void PresetPicked(object sender, SelectionChangedEventArgs e)
     {
@@ -587,6 +595,7 @@ public partial class EditorWindow : Window
             ListPresets();
             return;
         }
+        Requested = true;
         send($"edit\t{row.Key}");
     }
 
@@ -625,6 +634,7 @@ public partial class EditorWindow : Window
         }
         pendingName = name;
         CreateLayer.Visibility = Visibility.Collapsed;
+        Requested = true;
         send($"new\t{style}\t{from}");
     }
 

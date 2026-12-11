@@ -37,9 +37,6 @@ const AUTH_REQUIRED: f64 = -32000.0;
 /// LimitPeeker's own home for the CLI, in its data folder beside
 /// Antigravity's.
 const HOME: &str = "grok-home";
-/// The most the CLI's logs in that home may take before they go, as each
-/// read adds about 10 KB.
-const LOGS_MOST: u64 = 1 << 20;
 /// Set once the CLI in its own home was not signed in although the user's
 /// sign-in file is there, as when a later CLI no longer takes the file's
 /// path; the rest of this run reads in the user's home.
@@ -48,14 +45,8 @@ static OWN_HOME_REFUSED: AtomicBool = AtomicBool::new(false);
 /// Where the Grok CLI is: `grok.exe` in a folder on the PATH, or where the
 /// official installer puts it.
 pub fn find() -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("grok.exe"))
-        .find(|exe| exe.is_file())
-        .or_else(|| {
-            Some(PathBuf::from(std::env::var_os("USERPROFILE")?).join(INSTALLED))
-                .filter(|exe| exe.is_absolute() && exe.is_file())
-        })
+    let installed = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(INSTALLED));
+    crate::places::on_path_or("grok.exe", installed)
 }
 
 /// Why a billing question got no answer: the CLI was not signed in, or
@@ -93,7 +84,7 @@ pub fn read(exe: &Path) -> (Result<Found, String>, Cost) {
         .then(|| {
             let home = crate::settings::data_dir()?.join(HOME);
             std::fs::create_dir_all(&home).ok()?;
-            trim_logs(&home);
+            crate::log::trim_cli_logs(&home.join("logs"));
             own_environment(&home, |name| std::env::var_os(name))
         })
         .flatten();
@@ -172,30 +163,6 @@ fn own_environment(home: &Path, user: impl Fn(&str) -> Option<OsString>) -> Opti
         ],
         auth,
     })
-}
-
-/// Takes away the CLI's logs in its own home once they pass LOGS_MOST.
-fn trim_logs(home: &Path) {
-    let logs = home.join("logs");
-    if size_of(&logs) > LOGS_MOST {
-        let _ = std::fs::remove_dir_all(&logs);
-    }
-}
-
-/// The bytes of the files in a folder and the folders in it.
-fn size_of(dir: &Path) -> u64 {
-    std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| match entry.file_type() {
-                    Ok(kind) if kind.is_dir() => size_of(&entry.path()),
-                    Ok(_) => entry.metadata().map_or(0, |m| m.len()),
-                    Err(_) => 0,
-                })
-                .sum()
-        })
-        .unwrap_or(0)
 }
 
 /// A running `grok agent stdio`, one JSON-RPC message per line each way, in
@@ -341,13 +308,14 @@ impl Agent {
     }
 }
 
-/// An error's code and message, for the log.
+/// An error's code and message, for the log and the popup, cut short and on
+/// one line as Codex's and Claude's are.
 fn said(error: &Json) -> String {
-    format!(
+    crate::log::short(&format!(
         "{} {}",
         error.get("code").and_then(Json::number).unwrap_or(0.0),
         error.get("message").and_then(Json::text).unwrap_or("")
-    )
+    ))
 }
 
 /// The one limit in a billing answer: the current period, with the share
@@ -633,21 +601,14 @@ mod tests {
     }
 
     #[test]
-    fn its_own_logs_go_once_past_a_megabyte() {
-        // Each read adds about 10 KB to the CLI's log in its own home; all
-        // its logs go together once they pass LOGS_MOST.
-        let home =
-            std::env::temp_dir().join(format!("limitpeeker-grok-home-{}", std::process::id()));
-        let logs = home.join("logs");
-        std::fs::create_dir_all(logs.join("mcp")).unwrap();
-        std::fs::write(logs.join("unified.jsonl"), vec![b'x'; 600_000]).unwrap();
-        std::fs::write(logs.join("mcp").join("a.log"), vec![b'x'; 400_000]).unwrap();
-        trim_logs(&home);
-        assert!(logs.join("unified.jsonl").is_file());
-        std::fs::write(logs.join("mcp").join("b.log"), vec![b'x'; 100_000]).unwrap();
-        trim_logs(&home);
-        assert!(!logs.exists());
-        trim_logs(&home);
-        std::fs::remove_dir_all(&home).unwrap();
+    fn a_long_error_goes_to_the_log_on_one_short_line() {
+        // As Codex's and Claude's do, so a stack trace in the message does
+        // not fill the log and the popup.
+        let message = format!("not signed in\\n{}", "at frame\\n".repeat(100));
+        let answer = format!(r#"{{"code": -32000, "message": "{message}"}}"#);
+        let told = said(&json::parse(&answer).unwrap());
+        assert!(told.starts_with("-32000 not signed in "), "{told}");
+        assert_eq!(told.chars().count(), 200);
+        assert!(!told.contains('\n'));
     }
 }

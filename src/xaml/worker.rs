@@ -5,7 +5,7 @@ use super::*;
 use crate::choice::{BoxPlace, Choice, Tile};
 use crate::layout::DisplayMode;
 use crate::log::{Log, log};
-use crate::retry::{Retry, START_WAIT, Start, StartWatch};
+use crate::retry::{Crashes, Retry, START_WAIT, Start, StartWatch};
 use crate::scene::Scene;
 use crate::shell::Shell;
 use crate::style::{Fill, Look};
@@ -103,18 +103,23 @@ pub(super) fn told(services: &[Service], shown: &[&'static str], fill: Fill) -> 
 /// Why the box is off, from the hook's status and what could not be sent:
 /// Some(None) once it shows, None when this turn does not say. Before
 /// anything is read, nothing to send is no reason. `hide` and `failure` are
-/// the hook's words for why it hid the box and why its measure failed.
+/// the hook's words for why it hid the box and why its measure failed;
+/// `stuck`, whether the hook took its session and went no further in time.
 pub(super) fn off_reason(
     status: u32,
     unsent: Option<&'static str>,
     read_any: bool,
     hide: u32,
     failure: u32,
+    stuck: bool,
 ) -> Option<Option<Reason>> {
     let off = |text| Some(Reason::new(text, true));
     match status {
         4 | 6 | RESTING => Some(off(STALLED)),
         5 => Some(off(HOOK_ERROR)),
+        // Told ahead of what could not be sent, which says nothing of a box
+        // that cannot show at all.
+        1 if stuck => Some(off(NOT_ATTACHED)),
         _ if unsent.is_some() => Some(
             unsent
                 .filter(|_| read_any)
@@ -138,6 +143,7 @@ pub(super) fn worker(
     choice: Arc<Choice>,
     menu_window: u32,
     snap_wait: Arc<AtomicBool>,
+    asked: Arc<AtomicBool>,
     reason: Arc<Mutex<Option<Reason>>>,
     file: Log,
     dll: String,
@@ -159,6 +165,7 @@ pub(super) fn worker(
                     choice,
                     menu_window,
                     snap_wait,
+                    asked,
                     reason.clone(),
                     file.clone(),
                     dll,
@@ -223,6 +230,8 @@ struct Worker {
     choice: Arc<Choice>,
     menu_window: u32,
     snap_wait: Arc<AtomicBool>,
+    /// Set when Explorer is restarted from the popup.
+    asked: Arc<AtomicBool>,
     reason: Arc<Mutex<Option<Reason>>>,
     file: Log,
     dll: String,
@@ -237,6 +246,8 @@ struct Worker {
     retry: Retry,
     /// Whether the hook of the last attach took its session.
     start: StartWatch,
+    /// The Explorers in a row that ended soon after the attach.
+    crashes: Crashes,
     snap: SnapWait,
     seen: Seen,
     /// The first box's label and scene last logged, with the meters'
@@ -255,6 +266,7 @@ impl Worker {
         choice: Arc<Choice>,
         menu_window: u32,
         snap_wait: Arc<AtomicBool>,
+        asked: Arc<AtomicBool>,
         reason: Arc<Mutex<Option<Reason>>>,
         file: Log,
         dll: String,
@@ -276,6 +288,7 @@ impl Worker {
             choice,
             menu_window,
             snap_wait,
+            asked,
             reason,
             file,
             dll,
@@ -286,6 +299,7 @@ impl Worker {
             explorer: Shell::default(),
             retry: Retry::default(),
             start: StartWatch::default(),
+            crashes: Crashes::default(),
             snap: SnapWait::default(),
             seen: Seen::new(),
             label: None,
@@ -299,6 +313,11 @@ impl Worker {
     /// after an attach that did not go through, whose next step is taken
     /// at once.
     fn turn(&mut self) -> bool {
+        // Taken before the Explorer it ends is seen gone, so that end is not
+        // held against the hook, and the box comes back.
+        if self.asked.swap(false, Ordering::SeqCst) {
+            self.crashes.restarted();
+        }
         let frame = self.frame();
         match crate::shell::taskbar() {
             Some(shell) => {
@@ -531,7 +550,9 @@ impl Worker {
 
     /// Explorer by its id and start: a new one can have the id of one that
     /// ended. What held the box back held another Explorer, and one the box
-    /// was in that is gone is let go.
+    /// was in that is gone is let go. After two in a row that ended within a
+    /// minute of the attach, their hook's session taken, the new one is not
+    /// attached to: the hook may be what ends them.
     fn follow(&mut self, shell: Shell) {
         let pid = shell.pid;
         if !self.explorer.is(&shell) {
@@ -544,6 +565,10 @@ impl Worker {
             .map(|c| c.shell)
             .filter(|s| !s.is(&shell))
         {
+            let took = self
+                .channel
+                .as_ref()
+                .is_some_and(|c| c.get(HOOK_STATUS) != 0);
             log(
                 &self.file,
                 format!(
@@ -554,6 +579,25 @@ impl Worker {
             self.channel = None;
             self.presentation.store(0, Ordering::SeqCst);
             self.seen.new_session();
+            if self.crashes.gone(took) {
+                log(
+                    &self.file,
+                    format!(
+                        "explorer pid={} ended within a minute of the attach after the hook took the session, as the one before it did; not attaching to pid={pid}",
+                        gone.pid
+                    ),
+                );
+                let now = shared_now();
+                self.retry.ready(shell, now);
+                self.retry.complete(false, now);
+                tell(
+                    &self.reason,
+                    &self.file,
+                    Some(Reason::new(HOOK_ERROR, true)),
+                );
+            }
+        } else if self.channel.is_some() {
+            self.crashes.alive(shared_now());
         }
     }
 
@@ -694,6 +738,7 @@ impl Worker {
                 Ok(()) => {
                     self.retry.complete(false, shared_now());
                     self.start.attached(shell, shared_now());
+                    self.crashes.attached(shared_now());
                     self.channel = Some(next);
                     tell(&self.reason, &self.file, None);
                 }
@@ -735,7 +780,6 @@ impl Worker {
         // the boxes in the order chosen, or with --sample-boxes the four
         // samples, one to a place.
         let mut places = [0u32; MAX_BOXES];
-        let mut ranks = [0u32; MAX_BOXES];
         let unsent = match &frame.samples {
             Some(samples) => {
                 for (at, sample) in samples.iter().enumerate().take(MAX_BOXES) {
@@ -783,9 +827,6 @@ impl Worker {
                     places[at + 1] = other.place;
                 }
                 places[0] = frame.place;
-                for (at, rank) in ranks.iter_mut().enumerate() {
-                    *rank = at as u32;
-                }
                 unsendable(&frame.label, frame.scene.as_ref(), frame.custom)
             }
         };
@@ -798,7 +839,6 @@ impl Worker {
         c.request(request);
         for at in 0..MAX_BOXES {
             c.set(BOX_PLACES + at, places[at]);
-            c.set(BOX_RANKS + at, ranks[at]);
         }
         c.set(DRAG_ALLOWED, u32::from(self.choice.drag()));
         // What the hook costs Explorer, each hour.
@@ -852,6 +892,7 @@ impl Worker {
             !frame.services.is_empty(),
             c.get(HIDE_REASON),
             c.get(MEASURE_FAILURE),
+            self.start.stuck(status, shared_now()),
         ) {
             tell(&self.reason, &self.file, next);
         }
@@ -985,30 +1026,40 @@ mod tests {
         // a taskbar it cannot measure as one not at the bottom.
         let stalled = Some(Some(Reason::new(STALLED, true)));
         for status in [4, 6, RESTING] {
-            assert_eq!(off_reason(status, None, true, 0, 0), stalled);
+            assert_eq!(off_reason(status, None, true, 0, 0, false), stalled);
         }
         assert_eq!(
-            off_reason(5, Some(NO_LIMITS), true, 0, 0),
+            off_reason(5, Some(NO_LIMITS), true, 0, 0, false),
             Some(Some(Reason::new(HOOK_ERROR, true)))
         );
         assert_eq!(
-            off_reason(2, Some(NO_LIMITS), true, 0, 0),
+            off_reason(2, Some(NO_LIMITS), true, 0, 0, false),
             Some(Some(Reason::new(NO_LIMITS, false)))
         );
-        assert_eq!(off_reason(2, Some(NO_LIMITS), false, 0, 0), Some(None));
-        assert_eq!(off_reason(2, None, true, 0, 0), Some(None));
+        assert_eq!(
+            off_reason(2, Some(NO_LIMITS), false, 0, 0, false),
+            Some(None)
+        );
+        assert_eq!(off_reason(2, None, true, 0, 0, false), Some(None));
         // The hook's words: hide 1 is no-measure, failures 2 and 3 are
         // not-primary and not-bottom.
         for failure in [2, 3] {
             assert_eq!(
-                off_reason(3, None, true, 1, failure),
+                off_reason(3, None, true, 1, failure, false),
                 Some(Some(Reason::new(NOT_BOTTOM, false)))
             );
         }
-        assert_eq!(off_reason(3, None, true, 1, 0), Some(None));
-        assert_eq!(off_reason(3, None, true, 0, 3), Some(None));
+        assert_eq!(off_reason(3, None, true, 1, 0, false), Some(None));
+        assert_eq!(off_reason(3, None, true, 0, 3, false), Some(None));
         for status in [0, 1, 8] {
-            assert_eq!(off_reason(status, None, true, 0, 0), None);
+            assert_eq!(off_reason(status, None, true, 0, 0, false), None);
         }
+        // A hook that took its session and showed no box in time: as an
+        // attach that failed, with Restart Explorer, ahead of anything not
+        // sent, which is not cleared before anything is read.
+        let stuck = Some(Some(Reason::new(NOT_ATTACHED, true)));
+        assert_eq!(off_reason(1, None, true, 0, 0, true), stuck);
+        assert_eq!(off_reason(1, Some(NO_LIMITS), true, 0, 0, true), stuck);
+        assert_eq!(off_reason(1, Some(NO_LIMITS), false, 0, 0, true), stuck);
     }
 }

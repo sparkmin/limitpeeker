@@ -198,7 +198,6 @@ pub(super) const LEFT_ITEMS_START: usize = 14;
 /// app, the repeater's right margin in px and the ticks the row there
 /// reached the tray's side. The hook only reports a drop.
 pub(super) const BOX_PLACES: usize = 70068;
-pub(super) const BOX_RANKS: usize = 70072;
 pub(super) const BOX_SHOWN: usize = 70076;
 pub(super) const BOX_HIDE: usize = 70080;
 pub(super) const BOX_WIDTH: usize = 70084;
@@ -352,7 +351,6 @@ pub(super) const HEARTBEAT: usize = 23;
 /// hidden, and what the hook's ticks cost. Must match the ...Word names in
 /// native/taskbar_tap.cpp.
 pub(super) const CONTROLLER_PID: usize = 2;
-pub(super) const OBSERVED: usize = 4;
 pub(super) const HOOK_STATUS: usize = 15;
 pub(super) const HOOK_ERROR_CODE: usize = 16;
 pub(super) const LAYOUT_REVISION: usize = 17;
@@ -528,7 +526,6 @@ impl Channel {
             channel.set(1, VERSION);
             channel.set(CONTROLLER_PID, GetCurrentProcessId());
 
-            channel.set(OBSERVED, shared_now() as u32);
             channel.set(HEARTBEAT, shared_now() as u32);
             // The lease must depend on nothing but this process still running.
             // Driving it from the observation time made a UI Automation call

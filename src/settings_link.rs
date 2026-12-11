@@ -466,6 +466,29 @@ mod tests {
         assert!(window.contains("const int UpdateSeconds = 10;"));
         assert!(window.contains("Timeout = TimeSpan.FromSeconds(UpdateSeconds)"));
         assert_eq!(window.matches("new HttpClient").count(), 1);
+        // The section the line with no sign-in task links to is one GitHub
+        // makes from a heading in the docs, so renaming the heading cannot
+        // leave the link on the page's top.
+        let anchor = window
+            .split("docs/startup.md#")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("the window links to a section of docs/startup.md");
+        let slug = |heading: &str| -> String {
+            heading
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-')
+                .map(|c| if c == ' ' { '-' } else { c })
+                .collect()
+        };
+        assert!(
+            include_str!("../docs/startup.md")
+                .lines()
+                .filter_map(|line| line.strip_prefix("## "))
+                .any(|heading| slug(heading) == anchor),
+            "{anchor}"
+        );
         assert!(window.contains("async void CheckUpdatesClicked("));
         // A box hidden: the place the window offers last, and the marks it
         // reads for the tabs.

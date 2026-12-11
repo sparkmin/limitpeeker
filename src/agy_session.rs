@@ -125,6 +125,9 @@ fn prepare() -> Result<PathBuf, String> {
     let folder = home.join(".gemini").join("antigravity-cli");
     std::fs::create_dir_all(&folder)
         .map_err(|e| format!("could not make {}: {e}", folder.display()))?;
+    // Each read leaves a log of its own there, and nothing else takes them
+    // away.
+    crate::log::trim_cli_logs(&folder.join("log"));
     let file = folder.join("settings.json");
     let text = agy::settings(&agy::bare_path(&exe)?, &home);
     if std::fs::read_to_string(&file).ok().as_deref() != Some(text.as_str()) {

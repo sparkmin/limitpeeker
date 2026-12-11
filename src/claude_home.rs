@@ -228,6 +228,14 @@ pub fn untrust(config: &Path, keys: &[String]) -> Trust {
 /// Writes `change` of Claude Code's file in its place, only if the file is
 /// still as it was read; otherwise reads it again, up to TRIES times.
 fn rewrite(config: &Path, change: impl Fn(&str) -> Result<Option<String>, String>) -> Trust {
+    // A rename over a link would put a plain file in its place and cut the
+    // user's link, so a link is left alone.
+    if config
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return Trust::Failed("Claude Code's file is a link; it is left as it is".into());
+    }
     let temp = config.with_file_name(".claude.json.limitpeeker.tmp");
     for attempt in 1..=TRIES {
         let Ok(read) = std::fs::read(config) else {
@@ -241,7 +249,8 @@ fn rewrite(config: &Path, change: impl Fn(&str) -> Result<Option<String>, String
             Ok(Some(changed)) => changed,
             Err(why) => return Trust::Failed(why),
         };
-        if let Err(e) = std::fs::write(&temp, &changed) {
+        // On the disk before the rename, as every user's file is written.
+        if let Err(e) = crate::settings::write_synced(&temp, changed.as_bytes()) {
             return Trust::Failed(format!("could not write beside it: {e}"));
         }
         if std::fs::read(config).ok().as_deref() != Some(read.as_slice()) {

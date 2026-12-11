@@ -76,6 +76,25 @@ impl BoxPlace {
 pub const MAX_TILES: usize = 4;
 /// The longest name a box takes.
 pub const MAX_NAME: usize = 32;
+
+/// A box's own name as kept: up to MAX_NAME characters, no control
+/// characters, spaces at the ends taken off; None when nothing is left. The
+/// popup's rename and the settings file both go through it, so a name typed
+/// into the file holds the popup's rules.
+pub fn tile_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_NAME)
+        .collect::<String>()
+        .trim_end()
+        .to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 /// The editor's shelves folded at first: the samples of the preset looks.
 pub const FOLDED: [&str; 2] = ["ai", "pc"];
 
@@ -379,9 +398,9 @@ impl Choice {
         names
     }
 
-    /// Gives the box at `index` its own name: up to MAX_NAME characters, no
-    /// control characters, spaces at the ends taken off; nothing left gives
-    /// it back its name from what it shows. False with no box there.
+    /// Gives the box at `index` its own name, cleaned by `tile_name`;
+    /// nothing left gives it back its name from what it shows. False with
+    /// no box there.
     pub fn rename_tile(&self, index: usize, name: &str) -> bool {
         let Ok(mut tiles) = self.tiles.lock() else {
             return false;
@@ -389,17 +408,7 @@ impl Choice {
         let Some(tile) = tiles.get_mut(index) else {
             return false;
         };
-        let name: String = name
-            .chars()
-            .filter(|c| !c.is_control())
-            .collect::<String>()
-            .trim()
-            .chars()
-            .take(MAX_NAME)
-            .collect::<String>()
-            .trim_end()
-            .to_string();
-        tile.name = (!name.is_empty()).then_some(name);
+        tile.name = tile_name(name);
         true
     }
 

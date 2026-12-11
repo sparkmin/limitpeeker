@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -66,6 +67,11 @@ public partial class MainWindow : Window
     string repository = "";
     // How long Check for updates waits for GitHub's answer.
     const int UpdateSeconds = 10;
+    // Where the repository tells how to make a sign-in task, the docs'
+    // section on it, and what the task line was last built from, so a link
+    // being pressed is not built again under the pointer.
+    const string TaskGuide = "blob/main/docs/startup.md#recommended-a-task-of-your-own-in-task-scheduler";
+    string taskNote = "";
     // The box's color every look starts with, shown while the state says
     // default; the chosen box's color as last sent, and whether it is that
     // default. Must match style::BOX_COLOR.
@@ -81,6 +87,7 @@ public partial class MainWindow : Window
     EditorWindow? editor;
     State? lastState;
     internal readonly bool EditorOnly;
+    bool editorShown;
     bool closed;
     // Set once this window has started itself again in another language, so
     // closing does not ask about the editor's changes a second time.
@@ -209,6 +216,14 @@ public partial class MainWindow : Window
         {
             Dispatcher.BeginInvoke(() =>
             {
+                // One the editor did not ask for, such as the popup's
+                // Customize…, asks before it takes the place of changes not
+                // saved; kept, the editor is only brought forward.
+                if (editor is { Requested: false } open && !open.MayDrop())
+                {
+                    ShowEditor();
+                    return;
+                }
                 Editor().Open(box);
                 ShowEditor();
             });
@@ -325,9 +340,11 @@ public partial class MainWindow : Window
             ShowRefresh();
             lastState = state;
             editor?.Known(state);
-            // Started for the editor alone, it shows once the state is in.
-            if (EditorOnly && editor is null)
+            // Started for the editor alone, it shows once the state is in,
+            // and only that once: closed, it stays closed.
+            if (EditorOnly && !editorShown)
             {
+                editorShown = true;
                 ShowEditor();
             }
         }
@@ -689,8 +706,28 @@ public partial class MainWindow : Window
         // Turned off in Windows' Startup apps, it is off, and says where.
         StartupCheck.IsChecked = state.Startup == "on";
         StartupNote.Text = Loc.T(state.Startup == "blocked" ? "general.startup.blocked" : "general.startup.caption");
-        TaskNote.Text = Tasks(state);
-        TaskNote.Visibility = TaskNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // With no sign-in task found, the line recommends one, with where to
+        // read how.
+        var tasks = Tasks(state);
+        var guide = tasks.Length == 0 && state.Repository.Length > 0;
+        var note = guide ? Loc.T("general.task.none") : tasks;
+        if (note != taskNote)
+        {
+            taskNote = note;
+            TaskNote.Inlines.Clear();
+            if (guide)
+            {
+                var link = new Hyperlink(new Run(Loc.T("general.task.guide")));
+                link.Click += TaskGuideClicked;
+                TaskNote.Inlines.Add(new Run(note + " "));
+                TaskNote.Inlines.Add(link);
+            }
+            else if (note.Length > 0)
+            {
+                TaskNote.Inlines.Add(new Run(note));
+            }
+            TaskNote.Visibility = note.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
         // The version, and Check for updates once there is a repository to
         // ask.
         version = state.Version;
@@ -731,6 +768,20 @@ public partial class MainWindow : Window
             lines.Add(Loc.T("general.task.both"));
         }
         return string.Join("\n", lines);
+    }
+
+    /// <summary>Opens the docs' section on making a sign-in task; if it cannot, the line says why.</summary>
+    void TaskGuideClicked(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo($"https://github.com/{repository}/{TaskGuide}") { UseShellExecute = true });
+        }
+        catch (Win32Exception ex)
+        {
+            TaskNote.Inlines.Add(new LineBreak());
+            TaskNote.Inlines.Add(new Run(Loc.T("general.task.guide_failed", ("why", ex.Message))));
+        }
     }
 
     /// <summary>Turns the start at sign-in on or off; the controller keeps it in the registry.</summary>

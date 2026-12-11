@@ -13,8 +13,6 @@ use std::time::Duration;
 /// The most taken from standard input, and how long it is waited for.
 const LONGEST: u64 = 1 << 20;
 const WAIT: Duration = Duration::from_secs(3);
-/// How large HEARD_FILE grows before it is moved aside once.
-const LOG_MOST: u64 = 256 * 1024;
 /// The windows kept, by Claude Code's names, with the labels they show as.
 const WINDOWS: [(&str, &str); 2] = [("five_hour", "5h"), ("seven_day", "7d")];
 /// Set in the hidden Claude Code's environment, which its status line
@@ -185,11 +183,8 @@ pub fn heard(line: &str) -> Option<Heard> {
     })
 }
 
-/// Adds a line to the log, moving a full log aside once first.
+/// Adds a line to the log, which each read starts anew.
 fn append(path: &std::path::Path, line: &str) {
-    if std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_MOST) {
-        let _ = std::fs::rename(path, path.with_extension("1.log"));
-    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

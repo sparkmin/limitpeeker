@@ -285,11 +285,7 @@ pub(super) fn line(limit: &Limit, fill: Fill, meaning: Meaning, warn: bool, unix
     let value = usage::shown(limit.reading, fill, meaning);
     Line {
         label: limit.label.clone(),
-        text: match (limit.reading, value) {
-            (_, Some((share, _))) => format!("{share}%"),
-            (Reading::Failed(None), None) => "?".into(),
-            _ => "--".into(),
-        },
+        text: usage::value_text(limit.reading, value, crate::style::Numbers::Percent),
         share: value.map(|(share, _)| share.min(100)),
         warn: value
             .map_or(usage::Warn::None, |(_, level)| level)

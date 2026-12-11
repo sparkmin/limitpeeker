@@ -156,8 +156,7 @@ constexpr LONG ThicknessMin=50, ThicknessMax=1600;
 // values must not stay on screen as if current.
 constexpr DWORD SettleMs=500, GrowWaitMs=3000;
 // The hook's measurement, published for the controller's log.
-constexpr size_t MeasureSeq=32, MeasureValid=33, MeasureItems=34,
-    MeasureTray=35, MeasureDpi=36, MeasureTaken=37;
+constexpr size_t MeasureItems=34, MeasureTray=35, MeasureDpi=36;
 // Why the box is hidden (0 when shown), and the width of the tree adopted at
 // attach. The reason is always on record.
 constexpr size_t HideReason=38, AttachRootWidth=39;
@@ -215,7 +214,7 @@ enum Reserve : LONG {
 constexpr size_t GaugeEnds=17541;
 // The box's words run from TextSeq to the gauges' ends. Each other box has a
 // copy of them, BoxWords further on than the one before.
-constexpr size_t BoxFirst=48, BoxWords=17505;
+constexpr size_t BoxWords=17505;
 // What became of the room on both sides of the taskbar repeater, the left
 // side's width in px (or, refused, 1 for no TaskbarFrame and 2 for no
 // repeater under it), the ticks an item reached into the left strip, and
@@ -236,7 +235,7 @@ constexpr double BoxGap=6;
 // repeater's right margin in px and the ticks the row there reached the
 // tray's side. The hook only reports a drop; the controller moves the box.
 constexpr size_t MaxBoxes=4;
-constexpr size_t BoxPlaces=70068, BoxRanks=70072, BoxShown=70076, BoxHide=70080, BoxWidth=70084;
+constexpr size_t BoxPlaces=70068, BoxShown=70076, BoxHide=70080, BoxWidth=70084;
 constexpr size_t DragAllowed=70088, DropSeq=70089, DropBox=70090, DropPlace=70091, DropOrder=70092, DropTarget=70093, Drags=70094, DragsLost=70095;
 constexpr size_t RightWidth=70096, RightTicks=70097;
 // Where the Widgets button is, its left and right ends in px, while the
@@ -272,7 +271,7 @@ constexpr DWORD SharedBytes=70102*4;
 // often the tree's layout changed and the box was shown or hidden, the
 // controller's heartbeat, and what the ticks cost: how many, their time, the
 // tree walks' time and the nodes they visited.
-constexpr size_t ControllerWord=2, ObservedWord=4, StatusWord=15, ErrorWord=16, LayoutRevisionWord=17, VisibilityWord=18;
+constexpr size_t ControllerWord=2, StatusWord=15, ErrorWord=16, LayoutRevisionWord=17, VisibilityWord=18;
 constexpr size_t HeartbeatWord=23, TicksWord=24, TickMicrosWord=25, WalkMicrosWord=26, VisitedWord=27;
 // How long the heartbeat may be silent before the box is taken off for good.
 constexpr DWORD LeaseMs=1500;
@@ -480,14 +479,11 @@ struct Context : std::enable_shared_from_this<Context> {
     bool pressed=false, dragging=false, held=false;
     double press_x=0, press_left=0;
     DWORD dropped_at=0;
-    // Every box's place and rank, as the controller asked for them.
-    using Layout=std::array<LONG,2*MaxBoxes>;
+    // Every box's place, as the controller asked for it.
+    using Layout=std::array<LONG,MaxBoxes>;
     Layout layout_words() const {
         Layout words{};
-        for(size_t at=0;at<MaxBoxes;++at) {
-            words[at]=state->read(BoxPlaces+at);
-            words[MaxBoxes+at]=state->read(BoxRanks+at);
-        }
+        for(size_t at=0;at<MaxBoxes;++at) words[at]=state->read(BoxPlaces+at);
         return words;
     }
     Layout held_layout{};
@@ -813,20 +809,14 @@ struct Context : std::enable_shared_from_this<Context> {
         return m;
     }
 
-    // Publish under an odd/even sequence so the controller never reads a sample
-    // that is half old and half new.
     void publish(Measured const& m) {
-        state->add(MeasureSeq,1);
         if(m.ok) {
             // Occupied edges round outward, so the log never shows more room
             // than there is.
             InterlockedExchange(state->words+MeasureItems,m.rect.left+static_cast<LONG>(std::ceil(m.occupancy.items_right*m.scale)));
             InterlockedExchange(state->words+MeasureTray,m.rect.left+static_cast<LONG>(std::floor(m.occupancy.tray_left*m.scale)));
             InterlockedExchange(state->words+MeasureDpi,static_cast<LONG>(m.dpi));
-            InterlockedExchange(state->words+MeasureTaken,static_cast<LONG>(shared_now()));
         }
-        InterlockedExchange(state->words+MeasureValid,m.ok?1:0);
-        state->add(MeasureSeq,1);
     }
 
 
@@ -1697,7 +1687,7 @@ struct Context : std::enable_shared_from_this<Context> {
 
     // Where the controller asks for box `at`: the first beside the tray
     // unless asked for another place, any other nowhere unless asked. Boxes
-    // in one place go side by side by rank, then by number.
+    // in one place go side by side by number.
     static bool known(LONG asked) { return asked==LeftEnd || asked==Tray || asked==BeforeStart || asked==AfterApps; }
     Place asked(size_t at) const {
         const LONG word=state->read(BoxPlaces+at);
@@ -1708,9 +1698,6 @@ struct Context : std::enable_shared_from_this<Context> {
         Boxes found;
         for(size_t at=0;at<MaxBoxes;++at)
             if(where[at]==slot && box_at(at)) found.push_back(box_at(at));
-        std::stable_sort(found.begin(),found.end(),[&](Context const* a, Context const* b) {
-            return state->read(BoxRanks+a->box_index)<state->read(BoxRanks+b->box_index);
-        });
         return found;
     }
     static bool has_any(Context const& box) { return !box.drawn.empty() || box.has_pending; }
@@ -2149,8 +2136,11 @@ struct Context : std::enable_shared_from_this<Context> {
         if(left_owned.element && m::VisualTreeHelper::GetParent(left_owned.element).try_as<x::FrameworkElement>()!=left_repeater)
             left_owned.give_back();
         if(!right_owned.kept() || !left_owned.kept() || !m::VisualTreeHelper::GetParent(left_repeater)) {
-            right_owned=Owned{};
-            left_owned=Owned{};
+            // Step back, but give back the margin still ours: forgotten, it
+            // would stay until Explorer restarts. The one changed by someone
+            // else is left as it is.
+            right_owned.give_back();
+            left_owned.give_back();
             left_repeater=nullptr;
             InterlockedExchange(state->words+LeftState,LeftAbandoned);
             return all(NoReservation);
@@ -2629,7 +2619,7 @@ struct Watcher : winrt::implements<Watcher,IVisualTreeServiceCallback2> {
             anchor.Dispatcher().RunAsync(core::CoreDispatcherPriority::Low,[anchor,s]() noexcept {
                 try {
                     s->reach(Dispatched);
-                    if(s->expired() || s->stopped) { s->stopped=true; s->status(4); return; }
+                    if(s->expired() || s->stopped) { s->stopped=true; return; }
                     auto parent=adopt(anchor,*s);
                     if(!parent) { s->status(5,E_NOTIMPL); s->stopped=true; return; }
                     step(*s,RootWidthStep);
@@ -2662,7 +2652,7 @@ void restart(std::shared_ptr<State> const& s) noexcept {
     try {
         auto anchor=context?context->anchor:nullptr;
         auto parent=anchor && anchor.XamlRoot()?adopt(anchor,*s):nullptr;
-        if(!parent) { s->stopped=true; s->status(4); return; }
+        if(!parent) { s->stopped=true; return; }
         step(*s,StartStep);
         context=std::make_shared<Context>();
         context->state=s; context->parent=parent; context->anchor=anchor;
@@ -2694,7 +2684,7 @@ bool rest(std::shared_ptr<State> const& s) {
         if(status==Claimed) {
             if(!claimed) claimed=shared_now();
             if(s->read(0)==Magic && s->read(1)==Version && !s->expired()) break;
-            if(shared_now()-claimed>ClaimMs) { s->status(4); return false; }
+            if(shared_now()-claimed>ClaimMs) return false;
         } else if(status!=Resting) {
             return false;
         }
@@ -2706,7 +2696,7 @@ bool rest(std::shared_ptr<State> const& s) {
         dispatcher.RunAsync(core::CoreDispatcherPriority::Low,[shared]() noexcept { restart(shared); });
     } catch(...) {
         // The taskbar thread is gone: leave, and unsubscribe.
-        s->stopped=true; s->status(4); return false;
+        s->stopped=true; return false;
     }
     return true;
 }
@@ -2801,10 +2791,14 @@ struct Tap : winrt::implements<Tap,IObjectWithSite> {
                     // again each time a controller claims it.
                     do {
                         while(!state->stopped) {
-                            if(state->expired() && !state->scheduled) { state->stopped=true; state->status(4); }
+                            if(state->expired() && !state->scheduled) state->stopped=true;
                             Sleep(250);
                         }
                     } while(rest(state));
+                    // 4 is written only here, once unsubscribed, or above when
+                    // never subscribed; everywhere else a stop is only marked.
+                    // The controller may hand a session at 4 to a new hook,
+                    // whose status a later 4 would overwrite.
                     const auto hr=service->UnadviseVisualTreeChange(watcher.get());
                     if(FAILED(hr)) state->status(5,hr);
                     else {

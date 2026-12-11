@@ -10,7 +10,8 @@
 use crate::choice::{BoxPlace, Choice, Tile};
 use crate::style::{self, Background, Fill, Look};
 use crate::usage::Picks;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 /// One box as a settings file held it.
 #[derive(Debug, Default)]
@@ -170,7 +171,9 @@ pub fn parse(text: &str) -> Saved {
     // A box's lines before any [box] belong to no box and are left out.
     let mut none = SavedTile::default();
     for line in text.lines() {
-        if line == "[box]" {
+        // Spaces or capitals from a hand edit must not run two boxes into
+        // one.
+        if line.trim().eq_ignore_ascii_case("[box]") {
             saved.tiles.push(SavedTile::default());
             continue;
         }
@@ -179,9 +182,11 @@ pub fn parse(text: &str) -> Saved {
         };
         let mut words = value.split('\t').filter(|w| !w.is_empty());
         let tile = saved.tiles.last_mut().unwrap_or(&mut none);
+        // The one-word values are taken with spaces off their ends, and a
+        // name as the popup's rename takes it.
         match key {
-            "look" => tile.look = style::find(value),
-            "background" => tile.background = Background::find(value),
+            "look" => tile.look = style::find(value.trim()),
+            "background" => tile.background = Background::find(value.trim()),
             "color" => tile.color = style::parse_argb(value),
             "box" if !value.is_empty() => tile.custom = Some(value.to_string()),
             "services" => {
@@ -198,10 +203,10 @@ pub fn parse(text: &str) -> Saved {
                     }
                 }
             }
-            "place" => tile.place = BoxPlace::find(value),
-            "name" if !value.trim().is_empty() => tile.name = Some(value.trim().to_string()),
+            "place" => tile.place = BoxPlace::find(value.trim()),
+            "name" => tile.name = crate::choice::tile_name(value),
             "hidden" => tile.hidden = value.trim() == "1",
-            "fill" => saved.fill = Fill::find(value),
+            "fill" => saved.fill = Fill::find(value.trim()),
             "summary" => {
                 let ids: Vec<String> = words.map(String::from).collect();
                 if !ids.is_empty() {
@@ -283,13 +288,42 @@ fn tiles_of(
     tiles
 }
 
-/// The settings of the last run, or none when there are none or they cannot
-/// be read.
-pub fn load() -> Saved {
-    path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|text| parse(&text))
-        .unwrap_or_default()
+/// The settings of the last run, or none when there are none, and a line
+/// for the log when the file is there but could not be read as it is.
+pub fn load() -> (Saved, Option<String>) {
+    match path() {
+        Some(path) => load_from(&path),
+        None => (Saved::default(), None),
+    }
+}
+
+/// A file that is there but not UTF-8, as Notepad's ANSI or UTF-16 writes,
+/// is not taken for no file: the next save would write the defaults over
+/// it. It is copied once to `settings.bad.txt` beside it and read as far as
+/// it can be. A BOM in front is taken off.
+fn load_from(path: &Path) -> (Saved, Option<String>) {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Saved::default(), None),
+        Err(e) => {
+            let note = format!("settings could not be read, so the defaults are used: {e}");
+            return (Saved::default(), Some(note));
+        }
+    };
+    let (text, note) = match String::from_utf8(bytes) {
+        Ok(text) => (text, None),
+        Err(e) => {
+            let bad = path.with_file_name("settings.bad.txt");
+            let kept = match std::fs::copy(path, &bad) {
+                Ok(_) => format!("kept as {}", bad.display()),
+                Err(why) => format!("not kept: {why}"),
+            };
+            let text = String::from_utf8_lossy(e.as_bytes()).into_owned();
+            let note = format!("settings are not UTF-8, read as far as they can be; {kept}");
+            (text, Some(note))
+        }
+    };
+    (parse(text.trim_start_matches('\u{feff}')), note)
 }
 
 /// Writes them through a temporary file, so a crash never leaves half of
@@ -301,9 +335,28 @@ pub fn save(text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    replace(&path, text.as_bytes())
+}
+
+/// Writes `bytes` to a new file at `path` and puts them on the disk before
+/// it returns, so a rename after it never leaves an empty file when the PC
+/// stops.
+pub fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// The one way a user's file is written: to a temporary file beside it, put
+/// on the disk, then renamed over it, so a crash leaves the old file or the
+/// new one, never half of one.
+pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let temp = path.with_extension("tmp");
-    std::fs::write(&temp, text)?;
-    std::fs::rename(&temp, &path)
+    let written = write_synced(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }
 
 /// The choice to start with: each value from the command line, or else the
@@ -598,5 +651,59 @@ notify-at=85
             assert_eq!(choice.language(), "", "{other}");
             assert!(!text(&choice).contains("language="));
         }
+    }
+
+    #[test]
+    fn settings_not_utf8_are_kept_as_settings_bad_and_read_as_far_as_they_can_be() {
+        // Notepad's ANSI, with a BOM in front: the é is one byte that is not
+        // UTF-8. An older copy is written over.
+        let dir = std::env::temp_dir().join(format!("limitpeeker-load-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.txt");
+        let bad = dir.join("settings.bad.txt");
+        std::fs::write(&bad, "older").unwrap();
+        let ansi = b"\xef\xbb\xbffill=left\n[box]\nlook=pie\nname=Caf\xe9\n";
+        std::fs::write(&path, ansi).unwrap();
+        let (saved, note) = load_from(&path);
+        assert_eq!(saved.fill, Some(Fill::Left));
+        assert_eq!(saved.tiles.len(), 1);
+        assert_eq!(saved.tiles[0].look.map(|look| look.name), Some("pie"));
+        assert_eq!(saved.tiles[0].name.as_deref(), Some("Caf\u{fffd}"));
+        assert!(note.unwrap().contains("settings.bad.txt"));
+        assert_eq!(std::fs::read(&bad).unwrap(), ansi);
+        // UTF-8 settings, or none, say nothing.
+        std::fs::write(&path, "fill=left\n").unwrap();
+        assert!(load_from(&path).1.is_none());
+        std::fs::remove_file(&path).unwrap();
+        let (saved, note) = load_from(&path);
+        assert!(saved.fill.is_none() && note.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_box_line_with_spaces_or_capitals_starts_a_new_box() {
+        // And the one-word values are read with spaces at their ends.
+        let saved =
+            parse("fill= left\n[box]\nlook=pie \n[Box] \nplace= left\n  [BOX]\nbackground=cards\n");
+        assert_eq!(saved.fill, Some(Fill::Left));
+        assert_eq!(saved.tiles.len(), 3);
+        assert_eq!(saved.tiles[0].look.map(|look| look.name), Some("pie"));
+        assert_eq!(saved.tiles[1].place, Some(BoxPlace::Left));
+        assert_eq!(saved.tiles[2].background, Some(Background::Cards));
+    }
+
+    #[test]
+    fn a_name_in_the_file_is_cleaned_as_the_popups_rename_cleans_it() {
+        // No control characters, at most MAX_NAME characters, and nothing
+        // left is no name.
+        let long = "x".repeat(40);
+        let text = format!("[box]\nname= a\u{7}b \n[box]\nname={long}\n[box]\nname=\u{1}\n");
+        let saved = parse(&text);
+        let names: Vec<Option<&str>> = saved.tiles.iter().map(|t| t.name.as_deref()).collect();
+        assert_eq!(
+            names,
+            [Some("ab"), Some(&long[..crate::choice::MAX_NAME]), None]
+        );
     }
 }

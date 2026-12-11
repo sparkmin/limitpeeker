@@ -199,14 +199,9 @@ pub fn found(buckets: &[Bucket]) -> Result<Found, String> {
 /// Where `agy` is: `agy.exe` in a folder on the PATH, or where the official
 /// installer puts it.
 pub fn find() -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("agy.exe"))
-        .find(|exe| exe.is_file())
-        .or_else(|| {
-            Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(INSTALLED))
-                .filter(|exe| exe.is_absolute() && exe.is_file())
-        })
+    let installed =
+        std::env::var_os("LOCALAPPDATA").map(|data| PathBuf::from(data).join(INSTALLED));
+    crate::places::on_path_or("agy.exe", installed)
 }
 
 /// The EXE as the status line command names it. `agy` hands the command to
