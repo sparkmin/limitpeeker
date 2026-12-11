@@ -58,7 +58,9 @@ resets, and this PC's load, and lets you change a box in place.
 3. Run `limitpeeker.exe`. It is not code-signed, so Windows SmartScreen may show "Windows protected your PC" the first
    time; choose **More info**, then **Run anyway**.
 4. To start it when you sign in, turn on `Start with Windows` on the settings window's `General` page
-   ([more](docs/startup.md)).
+   ([more](docs/startup.md)). A task you make in Task Scheduler is recommended instead: it starts LimitPeeker right at
+   sign-in, before Explorer can get into the state that needs a restart to show the boxes
+   ([how](docs/startup.md#recommended-a-task-of-your-own-in-task-scheduler)).
 
 ## Use
 
@@ -106,7 +108,9 @@ opens it ([more](docs/boxes-and-popup.md#boxes)).
   under Settings > Personalization > Taskbar > Other system tray icons.
 - **The tray says `Restart Explorer to show the box`.** This Explorer is in a state LimitPeeker cannot attach to, and
   it stays so until Explorer restarts. Press `Restart Explorer` in the popup. Once LimitPeeker has attached to an
-  Explorer, restarting LimitPeeker in it does not need this again ([why](docs/how-it-works.md)).
+  Explorer, restarting LimitPeeker in it does not need this again ([why](docs/how-it-works.md)). If this happens at
+  every sign-in, start LimitPeeker with a task in Task Scheduler rather than `Start with Windows`
+  ([how](docs/startup.md#recommended-a-task-of-your-own-in-task-scheduler)).
 
 ## Uninstall
 

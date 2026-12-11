@@ -10,11 +10,15 @@ usual run, attached to the taskbar) when you sign in to Windows.
 - After moving the folder, start the `limitpeeker.exe` in the new place once and the entry follows the new path. It does
   not change while the EXE in the old place is still there.
 - Windows starts the programs in the startup list a little after you sign in. On a PC that starts many programs at sign-in
-  this can take a minute or two.
+  this can take a minute or two. If you hover a window's maximize button in that time, Explorer gets into a state
+  LimitPeeker cannot attach to for the first time, and the boxes stay away until you press `Restart Explorer` in the
+  popup ([why](how-it-works.md)). The task below avoids this.
 
-## Start right at sign-in: a task of your own in Task Scheduler
+## Recommended: a task of your own in Task Scheduler
 
-To start right after signing in, make an "At log on" task in Task Scheduler yourself. LimitPeeker does not make this task,
+To start right after signing in, make an "At log on" task in Task Scheduler yourself. This is the recommended way: started
+a second or so after sign-in, LimitPeeker attaches before Explorer can get into that state, so the boxes come up without
+restarting Explorer. LimitPeeker does not make this task,
 but when there is one it finds it (not in Task Scheduler's `Microsoft` folder, which it does not look in) and shows it
 under `Start with Windows` in the settings window and at the top of the log.
 
