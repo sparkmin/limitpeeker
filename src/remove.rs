@@ -1,7 +1,8 @@
 //! `--remove`: takes away what LimitPeeker keeps on this PC, so deleting
 //! its folder leaves nothing behind. It runs without a window, so it asks
 //! and tells in message boxes. The folder with the EXE is left for the
-//! person to delete.
+//! person to delete. With `--silent`, for an installer's uninstall, it
+//! neither asks nor tells.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,7 +19,9 @@ const TRIES: u32 = 5;
 /// Explorer before it is sent away.
 const RESTING_WITHIN: Duration = Duration::from_secs(3);
 
-pub fn run() {
+/// Whether the product closed and nothing it keeps was left. `silent` shows
+/// no message box.
+pub fn run(silent: bool) -> bool {
     let data = data_dir();
     let folder = std::env::current_exe()
         .ok()
@@ -28,18 +31,22 @@ pub fn run() {
         .map_or("(LOCALAPPDATA is not set)".to_string(), |d| {
             d.display().to_string()
         });
-    if !ask(&format!(
-        "Remove what LimitPeeker keeps on this PC?\n\n\
+    if !silent
+        && !ask(&format!(
+            "Remove what LimitPeeker keeps on this PC?\n\n\
          \u{2022} Its start at sign-in, if it is on\n\
          \u{2022} Its folder in AppData, with the settings, custom boxes, the services' logos, and the own folders of the hidden Claude Code, Antigravity CLI and Grok CLI:\n    {shown_data}\n\
          \u{2022} The hidden Claude Code's entries in Claude Code's file (.claude.json)\n\n\
          LimitPeeker is closed first if it is running. The folder with limitpeeker.exe is left for you to delete afterwards."
-    )) {
-        return;
+        ))
+    {
+        return false;
     }
     if let Err(why) = close_running() {
-        tell(&why);
-        return;
+        if !silent {
+            tell(&why);
+        }
+        return false;
     }
     // The hook rests in the taskbar's Explorer, still subscribed, until
     // Explorer ends; nothing of it should stay once this is gone. Its DLL
@@ -78,6 +85,9 @@ pub fn run() {
             }
         }
     }
+    if silent {
+        return left.is_empty();
+    }
     let mut text = String::new();
     if removed.is_empty() && left.is_empty() {
         text.push_str("There was nothing to remove.\n\n");
@@ -113,6 +123,7 @@ pub fn run() {
          the box was on the taskbar: restart Windows Explorer from Task Manager, or sign out, then delete the folder."
     ));
     tell(&text);
+    left.is_empty()
 }
 
 /// The data folder, only where it is this program's: LimitPeeker, under an

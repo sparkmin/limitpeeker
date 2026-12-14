@@ -43,10 +43,14 @@ resets, and this PC's load, and lets you change a box in place.
 
 ## Install
 
-1. Download the zip from the [Releases page on GitHub](../../releases/latest) and drag the `LimitPeeker` folder inside it to a
-   place you will keep, such as `C:\Tools`. Keep the files together: `limitpeeker_xaml.dll` must stay next to
-   `limitpeeker.exe`. Later, `Install folder` on the settings window's `General` page shows where it is and opens it.
-2. Install the .NET Desktop Runtime 10 (x64), from
+1. Download one of these from the [Releases page on GitHub](../../releases/latest):
+   - **The installer** (`LimitPeeker-<version>-win-x64-setup.exe`). Run it: it installs LimitPeeker for your account,
+     without administrator rights, and adds it to the Start menu.
+   - **The zip.** Drag the `LimitPeeker` folder inside it to a place you will keep, such as `C:\Tools`. Keep the files
+     together: `limitpeeker_xaml.dll` must stay next to `limitpeeker.exe`.
+
+   Later, `Install folder` on the settings window's `General` page shows where it is and opens it.
+2. Install the .NET Desktop Runtime 10 (x64), which the installer offers to do at its end, from
    [dotnet.microsoft.com/download/dotnet/10.0](https://dotnet.microsoft.com/download/dotnet/10.0) or with:
 
    ```powershell
@@ -55,8 +59,8 @@ resets, and this PC's load, and lets you change a box in place.
 
    Only the settings window needs it. Without it the boxes, the tray icon and the popup still work; `Settings…` says
    what is missing and offers to open the download page.
-3. Run `limitpeeker.exe`. It is not code-signed, so Windows SmartScreen may show "Windows protected your PC" the first
-   time; choose **More info**, then **Run anyway**.
+3. Start LimitPeeker: from the Start menu, or `limitpeeker.exe` in the zip's folder. Neither download is code-signed, so
+   Windows SmartScreen may show "Windows protected your PC" the first time; choose **More info**, then **Run anyway**.
 4. To start it when you sign in, turn on `Start with Windows` on the settings window's `General` page
    ([more](docs/startup.md)). A task you make in Task Scheduler is recommended instead: it starts LimitPeeker right at
    sign-in, before Explorer can get into the state that needs a restart to show the boxes
@@ -114,11 +118,16 @@ opens it ([more](docs/boxes-and-popup.md#boxes)).
 
 ## Uninstall
 
-Run `uninstall.exe` in LimitPeeker's folder **before deleting the folder** (it runs `limitpeeker.exe --remove`;
-`Open folder` on the settings window's `General` page opens the folder). It asks first, closes LimitPeeker and removes
-what it left on this PC: the start with Windows, its data in `%LOCALAPPDATA%\LimitPeeker`, and the entries it may have
-added to Claude Code's `.claude.json`. Then delete the folder; if Explorer still holds the DLL, restart Windows Explorer
-in Task Manager or sign out first. [Details](docs/uninstall.md).
+Installed with the installer: uninstall LimitPeeker in Windows Settings > Apps > Installed apps.
+
+From the zip: run `uninstall.exe` in LimitPeeker's folder **before deleting the folder** (it runs
+`limitpeeker.exe --remove`; `Open folder` on the settings window's `General` page opens the folder), then delete the
+folder.
+
+Either way LimitPeeker is closed and what it left on this PC is removed: the start with Windows, its data in
+`%LOCALAPPDATA%\LimitPeeker`, and the entries it may have added to Claude Code's `.claude.json`. If Explorer still holds
+the DLL, restart Windows Explorer in Task Manager or sign out, then delete what is left of the folder.
+[Details](docs/uninstall.md).
 
 ## Updates
 
@@ -126,10 +135,14 @@ in Task Manager or sign out first. [Details](docs/uninstall.md).
 and if there is a newer one, says so with a button that opens the releases page. Nothing is downloaded or installed for
 you. To hear of new releases, you can also watch this repository on GitHub (Watch > Custom > Releases).
 
-To update, close LimitPeeker, open the new zip, drag its `LimitPeeker` folder to the same place as before and choose to
-replace the files, then start it again. The settings, custom boxes and logos stay, as they are kept in
-`%LOCALAPPDATA%\LimitPeeker`. Explorer keeps `limitpeeker_xaml.dll` until it restarts, so if that file is in use,
-restart Windows Explorer in Task Manager first.
+To update an installed LimitPeeker, run the newer installer: it closes LimitPeeker and replaces the files. To update
+from the zip, close LimitPeeker, open the new zip, drag its `LimitPeeker` folder to the same place as before and choose
+to replace the files, then start it again; Explorer keeps `limitpeeker_xaml.dll` until it restarts, so if that file is
+in use, restart Windows Explorer in Task Manager first. The settings, custom boxes and logos stay, as they are kept in
+`%LOCALAPPDATA%\LimitPeeker`.
+
+The installer does not restart Explorer, which keeps the DLL it has: a fix in how the boxes are drawn takes effect the
+next time Explorer starts, for example at the next sign-in.
 
 ## Known limits
 

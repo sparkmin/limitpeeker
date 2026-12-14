@@ -120,6 +120,12 @@ unsafe extern "system" fn window_proc(
 fn attaches(args: &[String]) -> bool {
     !args.iter().any(|a| a == "--tray-only")
 }
+/// Whether `--remove` runs without asking or telling, for an installer's
+/// uninstall: only as these two options and nothing else, so no other mix
+/// of options removes a person's settings unasked.
+fn removes_silently(args: &[String]) -> bool {
+    args == ["--remove", "--silent"]
+}
 pub fn run() -> windows::core::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     // Claude Code's status line runs this often and briefly, while the
@@ -136,7 +142,11 @@ pub fn run() -> windows::core::Result<()> {
     // Takes away what the product keeps, before its folder is deleted. It
     // closes a running product itself, so it does not wait for its place.
     if args.iter().any(|a| a == "--remove") {
-        crate::remove::run();
+        let silent = removes_silently(&args);
+        // Run silently, the exit code is all an installer hears of it.
+        if !crate::remove::run(silent) && silent {
+            std::process::exit(1);
+        }
         return Ok(());
     }
     if let Some(unknown) = args.iter().find(|a| {
@@ -167,7 +177,7 @@ pub fn run() -> windows::core::Result<()> {
                 .strip_prefix("--place=")
                 .is_some_and(|name| crate::choice::BoxPlace::find(name).is_some())
     }) {
-        const SUPPORTED: &str = "Supported: --tray-only --remove --diagnostics --mock --agy-probe --cycle-mock --sample-boxes --claude-fallback --place=tray|left|before-start|after-apps --look=slim|inline|stack|pie|rings --fill=used|left --background=box|cards";
+        const SUPPORTED: &str = "Supported: --tray-only --remove [--silent] --diagnostics --mock --agy-probe --cycle-mock --sample-boxes --claude-fallback --place=tray|left|before-start|after-apps --look=slim|inline|stack|pie|rings --fill=used|left --background=box|cards";
         // Started by a double click, it has no console to say it in.
         crate::message::show(
             "LimitPeeker",
@@ -646,5 +656,18 @@ mod tests {
         assert!(attaches(&args(&["--diagnostics", "--mock"])));
         assert!(!attaches(&args(&["--tray-only"])));
         assert!(!attaches(&args(&["--diagnostics", "--tray-only"])));
+    }
+
+    #[test]
+    fn only_remove_with_silent_alone_removes_without_asking() {
+        // Any other mix asks first, as `--remove` alone does.
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(removes_silently(&args(&["--remove", "--silent"])));
+        assert!(!removes_silently(&args(&["--remove"])));
+        assert!(!removes_silently(&args(&["--silent"])));
+        assert!(!removes_silently(&args(&["--silent", "--remove"])));
+        assert!(!removes_silently(&args(&[
+            "--remove", "--silent", "--mock"
+        ])));
     }
 }

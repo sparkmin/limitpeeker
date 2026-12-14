@@ -4,7 +4,8 @@
 # LimitPeeker folder. It checks that the files are of this version, that no
 # path of the PC that built them is inside them, and what the zip holds. It
 # only packs; it never builds or runs anything. -Forbid names more paths that
-# must not be inside.
+# must not be inside. With Inno Setup 6 installed it also makes the
+# installer from the bundle, with scripts/LimitPeeker.iss.
 param([string[]]$Forbid = @())
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
@@ -152,10 +153,40 @@ Write-Output "Zip check passed: $($entries.Count) files in LimitPeeker/"
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
 # One line as sha256sum writes it, without a byte order mark.
 [System.IO.File]::WriteAllText("$zipPath.sha256", "$hash  $zipName`n")
+
+# The installer, made from the same bundle when Inno Setup 6 is installed
+# (for this account or for all); without it only the zip is packed.
+$setupName = "LimitPeeker-$version-win-x64-setup.exe"
+$setupPath = Join-Path $package $setupName
+Remove-Item -LiteralPath $setupPath, "$setupPath.sha256" -Force -ErrorAction SilentlyContinue
+$iscc = @((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'), (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe')) |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+$setupNotes = ''
+if ($iscc) {
+    # It takes every document in target/dist, so none may be there that was
+    # not checked above.
+    $unchecked = @(Get-ChildItem -LiteralPath (Join-Path $dist 'docs') -Recurse -File |
+            ForEach-Object { $_.FullName.Substring((Join-Path $dist '').Length).Replace('\', '/') } |
+            Where-Object { $names -notcontains $_ })
+    if ($unchecked.Count) { throw "In target/dist but not in docs/ now; build again with scripts/build.ps1: $($unchecked -join ', ')" }
+    & $iscc /Q "/DVersion=$version" "/DSource=$dist" "/O$package" (Join-Path $repo 'scripts/LimitPeeker.iss')
+    if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed; the installer was not made' }
+    $setupHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $setupPath).Hash.ToLowerInvariant()
+    [System.IO.File]::WriteAllText("$setupPath.sha256", "$setupHash  $setupName`n")
+    $setupNotes = @"
+**Installer.** Download ``$setupName`` and run it. It installs LimitPeeker for your account, without administrator rights, and adds it to the Start menu. Like the zip's programs it is not code-signed, so Windows SmartScreen may ask first: choose **More info**, then **Run anyway**. To update, run the newer installer. To remove it, uninstall LimitPeeker in Windows Settings > Apps. For the settings window it offers to install the .NET Desktop Runtime 10 with winget, if that is missing.
+
+SHA-256 of the installer: ``$setupHash``
+
+**Zip.**
+
+
+"@
+}
 $notes = @"
 LimitPeeker $version for Windows 11 x64.
 
-1. Download ``$zipName``, open it, and drag the ``LimitPeeker`` folder to a place you will keep, such as ``C:\Tools``.
+${setupNotes}1. Download ``$zipName``, open it, and drag the ``LimitPeeker`` folder to a place you will keep, such as ``C:\Tools``.
 2. For the settings window, install the .NET Desktop Runtime 10 (x64): ``winget install Microsoft.DotNet.DesktopRuntime.10``.
 3. Run ``limitpeeker.exe``. It is not code-signed, so Windows SmartScreen may ask first: choose **More info**, then **Run anyway**.
 
@@ -166,3 +197,9 @@ SHA-256 of the zip: ``$hash``
 [System.IO.File]::WriteAllText((Join-Path $package 'release-notes.md'), $notes.Replace("`r`n", "`n"))
 Write-Output "Packed only, NOT published: $zipPath"
 Write-Output "SHA-256: $hash"
+if ($iscc) {
+    Write-Output "Installer made, NOT run: $setupPath"
+    Write-Output "SHA-256: $setupHash"
+} else {
+    Write-Output 'Installer NOT made: Inno Setup 6 was not found where it installs itself'
+}

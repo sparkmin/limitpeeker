@@ -41,9 +41,29 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
 After a build, this packs the bundle into `target/package/LimitPeeker-<version>-win-x64.zip`, with all the files above in
 one `LimitPeeker` folder, and writes the zip's SHA-256 and a draft of the release notes beside it. Before packing it
 checks that every program is of the version in `Cargo.toml` and that no path of this PC (the user's folder, the checkout,
-the crates' folder) is inside the files, and after packing, that the zip holds exactly the bundle. It never builds,
-runs or publishes anything. A release needs the settings window, so build with the .NET 10 SDK installed first.
+the crates' folder) is inside the files, and after packing, that the zip holds exactly the bundle. It never builds
+or runs LimitPeeker and publishes nothing. A release needs the settings window, so build with the .NET 10 SDK installed first.
 `-Forbid <paths>` names more paths that must not be inside the files.
+
+## The installer
+
+When [Inno Setup 6](https://jrsoftware.org/isinfo.php) (6.3 or later) is installed where it installs itself
+(`winget install JRSoftware.InnoSetup`), the same script also makes
+`target/package/LimitPeeker-<version>-win-x64-setup.exe` from the bundle, with its SHA-256, and adds it to the release
+notes; without Inno Setup it says so and packs only the zip. The installer is `scripts/LimitPeeker.iss`: for one
+account, without administrator rights, into `%LOCALAPPDATA%\Programs\LimitPeeker`, with everything in the bundle but
+`uninstall.exe`. It refuses the folder LimitPeeker keeps its data in, which uninstalling deletes.
+
+- Its wizard asks for no folder and shows where it installs. When the .NET Desktop Runtime 10 is not in
+  `Program Files\dotnet`, it says so and offers to install it with winget, or to open the download page where the
+  account has no winget; it downloads nothing itself.
+- Updating, it closes LimitPeeker as `Exit` does and waits for it; run silently, it starts LimitPeeker again if it was
+  running, unless Setup itself runs as administrator. It never closes or restarts Explorer.
+- Explorer keeps the DLL it loaded, which can be renamed but not replaced. So the installer renames the old DLL
+  (`limitpeeker_xaml.dll.old-1` and so on) and writes the new one in its place; a later update or the uninstall deletes
+  the renamed ones that Explorer has let go. If Setup fails or is cancelled, the old DLL gets its name back.
+- Uninstalling, it runs `limitpeeker.exe --remove --silent` before deleting the files, and stops if LimitPeeker is
+  still running after that.
 
 ## Repository layout
 
@@ -51,5 +71,6 @@ runs or publishes anything. A release needs the settings window, so build with t
 | --- | --- |
 | `src/`, `native/`, `settings/`, `assets/` | The controller and `uninstall.exe` (Rust), the DLL inside Explorer (C++), the settings window (WPF), the program icon |
 | `scripts/build.ps1` | Builds the product, into `target/dist` |
-| `scripts/package.ps1` | Packs `target/dist` into the release zip, into `target/package` |
+| `scripts/package.ps1` | Packs `target/dist` into the release zip, and the installer, into `target/package` |
+| `scripts/LimitPeeker.iss` | The installer's Inno Setup script |
 | `docs/` | The documentation the README points to |

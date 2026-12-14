@@ -7,6 +7,7 @@
 | (none) | Attaches to Explorer and draws the boxes. |
 | `--tray-only` | Does not attach; uses only the tray icon and the popup. |
 | `--remove` | Removes what it left on this PC and exits; `uninstall.exe` runs this ([Uninstall](uninstall.md)). |
+| `--remove --silent` | The same without asking or showing anything, for an installer's uninstall. Exactly these two options, in this order; any other mix asks as `--remove` does. It exits with 1 when LimitPeeker did not close or something could not be removed, and with 0 otherwise. |
 | `--diagnostics` | Adds detailed lines from the DLL inside Explorer to the log. |
 | `--look=slim\|inline\|stack\|pie\|rings` | Chooses the first box's look. |
 | `--fill=used\|left` | Whether values show the amount used or the amount left, the same as `Show values as` in the settings window: in every box, the popup and the notifications. |
