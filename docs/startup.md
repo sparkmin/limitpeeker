@@ -31,7 +31,8 @@ under `Start with Windows` in the settings window and at the top of the log.
 3. **Triggers** tab > New: set Begin the task to **At log on** and Settings to **Specific user** (your account), then OK. No
    delay is needed: if the taskbar is not there yet, LimitPeeker waits for it and then attaches.
 4. **Actions** tab > New: choose **Start a program**, and put the full path of `limitpeeker.exe` in Program/script (for
-   example `C:\Tools\LimitPeeker\limitpeeker.exe`). Leave the arguments empty.
+   example `%LOCALAPPDATA%\Programs\LimitPeeker\limitpeeker.exe`, where the installer puts it; it can be pasted as it
+   is). Leave the arguments empty.
 5. **Conditions** tab: turn off **Start the task only if the computer is on AC power**. Left on, it does not start while a
    laptop runs on battery.
 6. **Settings** tab: turn off **Stop the task if it runs longer than**. With the default of 3 days, LimitPeeker is closed
